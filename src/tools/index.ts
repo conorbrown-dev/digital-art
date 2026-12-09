@@ -2,7 +2,9 @@ import type { ToolId } from '../core/store';
 import { CropTool } from './crop';
 import { EyedropperTool, FillTool, GradientTool, HandTool, ZoomTool } from './fill';
 import { MoveTool, TransformTool } from './move';
-import { BrushTool, CloneTool, PencilTool, SmudgeTool } from './paint';
+import { BrushTool, CloneTool, SmudgeTool } from './paint';
+import { PixelPencilTool } from './pixel';
+import { BoneTool } from './bone';
 import { LassoTool, MarqueeTool, WandTool } from './select';
 import { ShapeTool } from './shapes';
 import { TextTool } from './text';
@@ -13,7 +15,8 @@ export const cropTool = new CropTool();
 
 export const TOOLS: Record<ToolId, Tool> = {
   brush: new BrushTool('brush'),
-  pencil: new PencilTool(),
+  pencil: new PixelPencilTool(),
+  bone: new BoneTool(),
   eraser: new BrushTool('eraser'),
   smudge: new SmudgeTool(),
   clone: new CloneTool(),
@@ -57,7 +60,7 @@ export const TOOL_GROUPS: ToolMeta[][] = [
   [{ id: 'eyedropper', label: 'Eyedropper', key: 'I', hint: 'Pick a colour. Right-click or Alt sets the secondary colour.' }],
   [
     { id: 'brush', label: 'Brush', key: 'B', hint: 'Paint. Alt-click picks colour, Shift-click draws a straight line, [ and ] resize.' },
-    { id: 'pencil', label: 'Pencil', key: 'B', hint: 'Hard pixel-perfect lines.' },
+    { id: 'pencil', label: 'Pencil', key: 'B', hint: 'Pixel pencil. Pixel-perfect lines, dither patterns and shading ink. Shift-click draws a line, Alt-click picks, right-click uses the secondary colour.' },
   ],
   [{ id: 'clone', label: 'Clone stamp', key: 'S', hint: 'Alt-click to set the source, then paint.' }],
   [{ id: 'eraser', label: 'Eraser', key: 'E', hint: 'Erase with any brush tip.' }],
@@ -68,6 +71,7 @@ export const TOOL_GROUPS: ToolMeta[][] = [
   [{ id: 'smudge', label: 'Smudge', key: 'R', hint: 'Push and blend paint.' }],
   [{ id: 'text', label: 'Text', key: 'T', hint: 'Click to add text, or click existing text to edit and drag it.' }],
   [{ id: 'shape', label: 'Shapes', key: 'U', hint: 'Drag to draw. Shift keeps proportions.' }],
+  [{ id: 'bone', label: 'Bones', key: 'K', hint: 'Setup: drag to draw bones, drag ends to move or aim them, Enter binds the selection. Animate: drag a bone to turn it, drag its start or hold Shift to move it.' }],
   [{ id: 'hand', label: 'Hand', key: 'H', hint: 'Drag to pan. Hold Space with any tool.' }],
   [{ id: 'zoom', label: 'Zoom', key: 'Z', hint: 'Click to zoom in, Alt-click to zoom out.' }],
 ];

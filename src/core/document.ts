@@ -1,7 +1,7 @@
 import { createCanvas, ctx2d, getPixels, putPixels, uid, clampRect } from './canvas';
 import { History } from './history';
 import type { Selection } from './selection';
-import type { BlendMode, GridSettings, Layer, Rect, TextData, ViewState } from './types';
+import type { AnimTag, BlendMode, Frame, GridSettings, Layer, Rect, Rig, TextData, ViewState } from './types';
 
 export interface LayerProps {
   name: string;
@@ -20,6 +20,8 @@ interface LayerSnapshot {
   layer: Layer;
   canvas: HTMLCanvasElement;
   mask?: HTMLCanvasElement;
+  cels?: (HTMLCanvasElement | null)[];
+  rig?: Rig;
   props: LayerProps;
 }
 
@@ -29,6 +31,20 @@ export interface DocSnapshot {
   layers: LayerSnapshot[];
   activeId: string;
   selection: Selection | null;
+  frames: Frame[];
+  frameIndex: number;
+  tags: AnimTag[];
+}
+
+/** Copy a rig's editable state. Canvases are shared: they are never changed in place except the
+ * source, whose pixel edits have their own history entries. */
+export function cloneRig(r: Rig): Rig {
+  const keys: Rig['keys'] = {};
+  for (const [f, k] of Object.entries(r.keys)) {
+    keys[f] = {};
+    for (const [b, v] of Object.entries(k)) keys[f][b] = { ...v };
+  }
+  return { ...r, bones: r.bones.map((b) => ({ ...b })), groups: r.groups.map((g) => ({ ...g })), keys };
 }
 
 export const DEFAULT_GRID: GridSettings = {
@@ -59,6 +75,12 @@ export class ArtDocument {
   savedIndex = 0;
   /** When set, the viewport shows this layer's mask in greyscale instead of the image. */
   maskViewId: string | null = null;
+  /** Animation frames. A still image has one. */
+  frames: Frame[] = [{ id: uid('frame'), duration: 100 }];
+  frameIndex = 0;
+  tags: AnimTag[] = [];
+  /** Small pixel-art canvas: nearest-neighbour scaling, pixel grid, timeline shown. */
+  pixelArt = false;
 
   constructor(name: string, width: number, height: number) {
     this.name = name;
@@ -90,15 +112,21 @@ export class ArtDocument {
   }
 
   snapshot(): DocSnapshot {
+    this.syncCels();
     return {
       width: this.width,
       height: this.height,
       activeId: this.activeId,
       selection: this.selection,
+      frames: this.frames.map((f) => ({ ...f })),
+      frameIndex: this.frameIndex,
+      tags: this.tags.map((t) => ({ ...t })),
       layers: this.layers.map((l) => ({
         layer: l,
         canvas: l.canvas,
         mask: l.mask,
+        cels: l.cels ? [...l.cels] : undefined,
+        rig: l.rig ? cloneRig(l.rig) : undefined,
         props: {
           name: l.name,
           visible: l.visible,
@@ -120,12 +148,77 @@ export class ArtDocument {
     this.height = s.height;
     this.activeId = s.activeId;
     this.selection = s.selection;
-    this.layers = s.layers.map(({ layer, canvas, mask, props }) => {
+    this.frames = s.frames.map((f) => ({ ...f }));
+    this.frameIndex = s.frameIndex;
+    this.tags = s.tags.map((t) => ({ ...t }));
+    this.layers = s.layers.map(({ layer, canvas, mask, cels, rig, props }) => {
       layer.canvas = canvas;
       layer.mask = mask;
+      layer.cels = cels ? [...cels] : undefined;
+      if (rig) {
+        const mode = layer.rig?.mode ?? rig.mode;
+        layer.rig = { ...cloneRig(rig), mode, version: (layer.rig?.version ?? rig.version) + 1 };
+      } else layer.rig = undefined;
       Object.assign(layer, props, { text: props.text ? { ...props.text } : undefined });
       return layer;
     });
+  }
+
+  // ---------------------------------------------------------------- frames
+
+  get frame(): Frame {
+    return this.frames[this.frameIndex];
+  }
+
+  /** Make every layer's cel list match the frames, with the current canvas in place. */
+  syncCels() {
+    const n = this.frames.length;
+    for (const l of this.layers) {
+      if (l.rig) {
+        l.cels = undefined;
+        continue;
+      }
+      if (n <= 1 && !l.cels) continue;
+      const cels = l.cels ?? [];
+      cels.length = n;
+      for (let i = 0; i < n; i++) if (cels[i] === undefined) cels[i] = null;
+      cels[this.frameIndex] = l.canvas;
+      l.cels = cels;
+    }
+  }
+
+  /** A layer's pixels on frame `i` without switching frames (null when the cel is empty). */
+  celAt(layer: Layer, i: number): HTMLCanvasElement | null {
+    if (i === this.frameIndex) return layer.canvas;
+    return layer.cels?.[i] ?? null;
+  }
+
+  /** Switch the frame being shown and edited. Not an undoable step. */
+  showFrame(i: number) {
+    const idx = Math.max(0, Math.min(this.frames.length - 1, i));
+    if (idx === this.frameIndex) return;
+    this.syncCels();
+    this.frameIndex = idx;
+    for (const l of this.layers) {
+      if (l.rig || !l.cels) continue;
+      let c = l.cels[idx];
+      if (!c) {
+        c = createCanvas(this.width, this.height);
+        l.cels[idx] = c;
+      }
+      l.canvas = c;
+    }
+  }
+
+  /** Run fn with frame `i` showing, then go back. */
+  withFrame<T>(i: number, fn: () => T): T {
+    const prev = this.frameIndex;
+    this.showFrame(i);
+    try {
+      return fn();
+    } finally {
+      this.showFrame(prev);
+    }
   }
 
   /**
@@ -155,11 +248,12 @@ export class ArtDocument {
     const beforeImg = getPixels(before, r);
     const afterImg = getPixels(layer.canvas, r);
     const target = layer.canvas;
+    const f = this.frameIndex;
     this.history.push({
       label,
       bytes: r.w * r.h * 8,
-      undo: () => putPixels(target, beforeImg, r.x, r.y),
-      redo: () => putPixels(target, afterImg, r.x, r.y),
+      undo: () => (this.showFrame(f), putPixels(target, beforeImg, r.x, r.y)),
+      redo: () => (this.showFrame(f), putPixels(target, afterImg, r.x, r.y)),
     });
     this.dirty = true;
   }
@@ -176,11 +270,12 @@ export class ArtDocument {
     ctx.restore();
     const afterImg = getPixels(layer.canvas, cr);
     const target = layer.canvas;
+    const f = this.frameIndex;
     this.history.push({
       label,
       bytes: cr.w * cr.h * 8,
-      undo: () => putPixels(target, beforeImg, cr.x, cr.y),
-      redo: () => putPixels(target, afterImg, cr.x, cr.y),
+      undo: () => (this.showFrame(f), putPixels(target, beforeImg, cr.x, cr.y)),
+      redo: () => (this.showFrame(f), putPixels(target, afterImg, cr.x, cr.y)),
     });
     this.dirty = true;
   }

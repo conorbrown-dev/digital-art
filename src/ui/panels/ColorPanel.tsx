@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv, shiftHue } from '../../core/color';
 import { useApp } from '../../core/store';
 import { Section } from '../controls';
+import { getPixels } from '../../core/canvas';
+import { flatten } from '../../core/compositor';
+import { editor } from '../../core/editor';
+import { DEFAULT_SWATCHES } from '../../core/store';
+import { PALETTES, uniqueColors } from '../../pixel/pixel';
 
 function SVSquare({ h, s, v, onChange }: { h: number; s: number; v: number; onChange: (s: number, v: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -125,6 +130,39 @@ export function ColorPanel() {
             </div>
           </>
         )}
+        <div className="palette-row">
+          <select
+            className="tl-select"
+            value=""
+            aria-label="Load a palette"
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === 'image') {
+                const doc = editor.doc;
+                if (!doc) return;
+                const cols = uniqueColors(getPixels(flatten(doc)), 256);
+                if (!cols.length) useApp.getState().showToast('The image has no colours yet.');
+                else {
+                  useApp.setState({ swatches: cols });
+                  useApp.getState().showToast(`Swatches now hold the image's ${cols.length} colour${cols.length === 1 ? '' : 's'}.`);
+                }
+              } else if (v === 'default') useApp.setState({ swatches: DEFAULT_SWATCHES });
+              else {
+                const p = PALETTES.find((x) => x.name === v);
+                if (p) useApp.setState({ swatches: [...p.colors] });
+              }
+            }}
+          >
+            <option value="">Load palette…</option>
+            {PALETTES.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name} ({p.colors.length})
+              </option>
+            ))}
+            <option value="image">Colours used in this image</option>
+            <option value="default">Default swatches</option>
+          </select>
+        </div>
         <div className="mini-label">Swatches · right-click for secondary, Alt-click removes</div>
         <div className="swatches">
           {swatches.map((c, i) => (

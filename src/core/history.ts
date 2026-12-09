@@ -13,8 +13,11 @@ export class History {
   entries: HistoryEntry[] = [];
   /** Number of entries currently applied. */
   index = 0;
+  /** Goes up on every push, undo and redo, so caches can tell the pixels may have changed. */
+  serial = 0;
 
   push(e: HistoryEntry) {
+    this.serial++;
     this.entries.length = this.index;
     this.entries.push(e);
     this.index = this.entries.length;
@@ -30,12 +33,14 @@ export class History {
 
   undo() {
     if (!this.canUndo) return;
+    this.serial++;
     this.index--;
     this.entries[this.index].undo();
   }
 
   redo() {
     if (!this.canRedo) return;
+    this.serial++;
     this.entries[this.index].redo();
     this.index++;
   }

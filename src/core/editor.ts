@@ -1,11 +1,12 @@
 import { blobToImage, clampRect, cloneCanvas, createCanvas, ctx2d, getPixels } from './canvas';
 import { composite, flatten, maskedLayerCanvas, type LiveState } from './compositor';
-import { ArtDocument, type LayerProps } from './document';
+import { ArtDocument, cloneRig, type LayerProps } from './document';
 import { createMask, editingMask, maskAlpha, maskTarget, type NewMaskKind } from './mask';
 import { Selection } from './selection';
 import { useApp } from './store';
 import { renderText } from './text';
 import type { Layer, Rect } from './types';
+import { refreshRig } from '../pixel/rig';
 
 type Listener = () => void;
 
@@ -81,8 +82,10 @@ class Editor {
     this.changed();
   }
 
-  createDoc(name: string, w: number, h: number, background: string | null = '#ffffff'): ArtDocument {
+  createDoc(name: string, w: number, h: number, background: string | null = '#ffffff', pixelArt = w <= 256 && h <= 256): ArtDocument {
     const doc = new ArtDocument(name, w, h);
+    doc.pixelArt = pixelArt;
+    if (pixelArt) useApp.setState({ showTimeline: true });
     const bg = doc.newLayer(background ? 'Background' : 'Layer 1');
     if (background) {
       const ctx = ctx2d(bg.canvas);
@@ -222,6 +225,14 @@ class Editor {
     }
     // Editing the mask: hand tools a stand-in layer whose pixels are the mask.
     if (editingMask(layer)) return maskTarget(layer);
+    if (layer.rig) {
+      if (layer.rig.mode !== 'setup') {
+        toast('This layer is posed by bones. Switch the rig to Setup to paint its art, or bake it into frames.');
+        return null;
+      }
+      // Setup mode: painting edits the rest-pose art.
+      return { ...layer, canvas: layer.rig.source };
+    }
     if (layer.text && !opts.allowText) {
       doc.structural('Rasterize text', () => {
         layer.text = undefined;
@@ -235,7 +246,15 @@ class Editor {
   targetLayer(): Layer | null {
     const layer = this.doc?.active;
     if (!layer) return null;
-    return editingMask(layer) ? maskTarget(layer) : layer;
+    if (editingMask(layer)) return maskTarget(layer);
+    if (layer.rig?.mode === 'setup') return { ...layer, canvas: layer.rig.source };
+    return layer;
+  }
+
+  /** Refresh rigged layers so their canvas shows the current frame (before reading pixels). */
+  refreshRigs() {
+    const doc = this.doc;
+    if (doc) doc.layers.forEach((l) => l.rig && refreshRig(doc, l));
   }
 
   // ---------------------------------------------------------------- layer masks
@@ -392,7 +411,17 @@ class Editor {
     const doc = this.doc;
     const src = doc?.active;
     if (!doc || !src) return;
-    const copy: Layer = { ...src, id: doc.newLayer().id, name: `${src.name} copy`, canvas: cloneCanvas(src.canvas), mask: src.mask ? cloneCanvas(src.mask) : undefined, text: src.text ? { ...src.text } : undefined };
+    doc.syncCels();
+    const copy: Layer = {
+      ...src,
+      id: doc.newLayer().id,
+      name: `${src.name} copy`,
+      canvas: cloneCanvas(src.canvas),
+      mask: src.mask ? cloneCanvas(src.mask) : undefined,
+      text: src.text ? { ...src.text } : undefined,
+      rig: src.rig ? { ...cloneRig(src.rig), source: cloneCanvas(src.rig.source), version: 0 } : undefined,
+    };
+    if (src.cels) copy.cels = src.cels.map((c, i) => (i === doc.frameIndex ? copy.canvas : c ? cloneCanvas(c) : null));
     doc.structural('Duplicate layer', () => {
       doc.layers.splice(doc.layerIndex(src.id) + 1, 0, copy);
       doc.activeId = copy.id;
@@ -468,27 +497,36 @@ class Editor {
     if (i <= 0) return;
     const top = doc.layers[i];
     const below = doc.layers[i - 1];
-    const merged = createCanvas(doc.width, doc.height);
-    const ctx = ctx2d(merged);
-    const belowPx = maskedLayerCanvas(below);
-    if (below.visible) {
-      ctx.globalAlpha = below.opacity;
-      ctx.drawImage(belowPx, 0, 0);
-    }
-    if (top.visible) {
-      let src = maskedLayerCanvas(top);
-      if (top.clip) {
-        src = cloneCanvas(src);
-        const c = ctx2d(src);
-        c.globalCompositeOperation = 'destination-in';
-        c.drawImage(belowPx, 0, 0);
+    doc.syncCels();
+    const mergeFrame = () => {
+      if (top.rig) refreshRig(doc, top);
+      if (below.rig) refreshRig(doc, below);
+      const merged = createCanvas(doc.width, doc.height);
+      const ctx = ctx2d(merged);
+      const belowPx = maskedLayerCanvas(below);
+      if (below.visible) {
+        ctx.globalAlpha = below.opacity;
+        ctx.drawImage(belowPx, 0, 0);
       }
-      ctx.globalAlpha = top.opacity;
-      ctx.globalCompositeOperation = top.blend;
-      ctx.drawImage(src, 0, 0);
-    }
+      if (top.visible) {
+        let src = maskedLayerCanvas(top);
+        if (top.clip) {
+          src = cloneCanvas(src);
+          const c = ctx2d(src);
+          c.globalCompositeOperation = 'destination-in';
+          c.drawImage(belowPx, 0, 0);
+        }
+        ctx.globalAlpha = top.opacity;
+        ctx.globalCompositeOperation = top.blend;
+        ctx.drawImage(src, 0, 0);
+      }
+      return merged;
+    };
+    const frames = doc.frames.map((_, f) => doc.withFrame(f, mergeFrame));
     doc.structural('Merge down', () => {
-      below.canvas = merged;
+      below.canvas = frames[doc.frameIndex];
+      below.cels = frames.length > 1 ? frames : undefined;
+      below.rig = undefined;
       below.opacity = 1;
       below.text = undefined;
       below.mask = undefined;
@@ -496,32 +534,52 @@ class Editor {
       below.editMask = false;
       doc.layers.splice(i, 1);
       doc.activeId = below.id;
-    }, doc.width * doc.height * 4);
+    }, doc.width * doc.height * 4 * frames.length);
     this.changed();
+  }
+
+  /** The flattened image on every frame. */
+  private flattenFrames(doc: ArtDocument, only?: (l: Layer) => boolean): HTMLCanvasElement[] {
+    doc.syncCels();
+    return doc.frames.map((_, f) =>
+      doc.withFrame(f, () => {
+        if (!only) return flatten(doc);
+        const hidden = doc.layers.filter((l) => l.visible && !only(l));
+        hidden.forEach((l) => (l.visible = false));
+        try {
+          return flatten(doc);
+        } finally {
+          hidden.forEach((l) => (l.visible = true));
+        }
+      }),
+    );
   }
 
   mergeVisible() {
     const doc = this.doc;
     if (!doc) return;
-    const flat = flatten(doc);
+    const frames = this.flattenFrames(doc);
     const layer = doc.newLayer('Merged');
-    layer.canvas = flat;
+    layer.canvas = frames[doc.frameIndex];
+    if (frames.length > 1) layer.cels = frames;
     doc.structural('Merge visible', () => {
       doc.layers = [...doc.layers.filter((l) => !l.visible), layer];
       doc.activeId = layer.id;
-    }, doc.width * doc.height * 4);
+    }, doc.width * doc.height * 4 * frames.length);
     this.changed();
   }
 
   flattenImage() {
     const doc = this.doc;
     if (!doc) return;
+    const frames = this.flattenFrames(doc);
     const layer = doc.newLayer('Background');
-    layer.canvas = flatten(doc);
+    layer.canvas = frames[doc.frameIndex];
+    if (frames.length > 1) layer.cels = frames;
     doc.structural('Flatten image', () => {
       doc.layers = [layer];
       doc.activeId = layer.id;
-    }, doc.width * doc.height * 4);
+    }, doc.width * doc.height * 4 * frames.length);
     this.changed();
   }
 
@@ -668,33 +726,56 @@ class Editor {
 
   // ---------------------------------------------------------------- image commands
 
-  private replaceAllCanvases(label: string, w: number, h: number, draw: (src: HTMLCanvasElement, ctx: CanvasRenderingContext2D, layer: Layer) => void, textShift?: (l: Layer) => void) {
+  private replaceAllCanvases(
+    label: string,
+    w: number,
+    h: number,
+    draw: (src: HTMLCanvasElement, ctx: CanvasRenderingContext2D, layer: Layer) => void,
+    textShift?: (l: Layer) => void,
+    pointMap?: (x: number, y: number) => { x: number; y: number },
+  ) {
     const doc = this.doc;
     if (!doc) return;
+    doc.syncCels();
+    const redraw = (src: HTMLCanvasElement, l: Layer, fill?: string) => {
+      const c = createCanvas(w, h);
+      const ctx = ctx2d(c);
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.imageSmoothingEnabled = !doc.pixelArt;
+      ctx.imageSmoothingQuality = 'high';
+      draw(src, ctx, l);
+      return c;
+    };
     const next = doc.layers.map((l) => {
-      const c = createCanvas(w, h);
-      const ctx = ctx2d(c);
-      ctx.imageSmoothingQuality = 'high';
-      draw(l.canvas, ctx, l);
-      return c;
+      const canvas = redraw(l.canvas, l);
+      const cels = l.cels?.map((c, i) => (i === doc.frameIndex ? canvas : c ? redraw(c, l) : null));
+      let rig = l.rig ? cloneRig(l.rig) : undefined;
+      if (rig) {
+        rig.source = redraw(rig.source, l);
+        rig.groups = rig.groups.map((g) => ({ ...g, mask: redraw(g.mask, l) }));
+        if (pointMap)
+          rig.bones = rig.bones.map((b) => {
+            const head = pointMap(b.x, b.y);
+            const tail = pointMap(b.x + Math.cos(b.angle) * b.length, b.y + Math.sin(b.angle) * b.length);
+            return { ...b, x: head.x, y: head.y, angle: Math.atan2(tail.y - head.y, tail.x - head.x), length: Math.hypot(tail.x - head.x, tail.y - head.y) };
+          });
+      }
+      // Masks get the same change. New areas (a bigger canvas) start white, so they show.
+      const mask = l.mask ? redraw(l.mask, l, '#fff') : undefined;
+      return { canvas, cels, rig, mask };
     });
-    // Masks get the same change. New areas (a bigger canvas) start white, so they show.
-    const nextMasks = doc.layers.map((l) => {
-      if (!l.mask) return undefined;
-      const c = createCanvas(w, h);
-      const ctx = ctx2d(c);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.imageSmoothingQuality = 'high';
-      draw(l.mask, ctx, l);
-      return c;
-    });
+    const count = next.reduce((n, x) => n + 1 + (x.cels?.length ?? 0) + (x.mask ? 1 : 0), 0);
     doc.structural(label, () => {
       doc.width = w;
       doc.height = h;
       doc.layers.forEach((l, i) => {
-        l.canvas = next[i];
-        l.mask = nextMasks[i];
+        l.canvas = next[i].canvas;
+        l.cels = next[i].cels;
+        l.mask = next[i].mask;
+        if (next[i].rig) l.rig = { ...next[i].rig!, version: l.rig!.version + 1 };
         if (l.text) {
           if (textShift) {
             textShift(l);
@@ -703,7 +784,7 @@ class Editor {
         }
       });
       doc.selection = null;
-    }, w * h * 4 * (doc.layers.length + nextMasks.filter(Boolean).length));
+    }, w * h * 4 * count);
     this.fitToScreen();
     this.changed();
   }
@@ -719,7 +800,7 @@ class Editor {
       t.y *= sy;
       t.fontSize *= Math.min(sx, sy);
       t.strokeWidth *= Math.min(sx, sy);
-    });
+    }, (x, y) => ({ x: x * sx, y: y * sy }));
   }
 
   resizeCanvas(w: number, h: number, anchorX: number, anchorY: number) {
@@ -730,7 +811,7 @@ class Editor {
     this.replaceAllCanvases('Canvas size', w, h, (src, ctx) => ctx.drawImage(src, ox, oy), (l) => {
       l.text!.x += ox;
       l.text!.y += oy;
-    });
+    }, (x, y) => ({ x: x + ox, y: y + oy }));
   }
 
   crop(r: Rect) {
@@ -741,7 +822,7 @@ class Editor {
     this.replaceAllCanvases('Crop', c.w, c.h, (src, ctx) => ctx.drawImage(src, -c.x, -c.y), (l) => {
       l.text!.x -= c.x;
       l.text!.y -= c.y;
-    });
+    }, (x, y) => ({ x: x - c.x, y: y - c.y }));
   }
 
   cropToSelection() {
@@ -773,10 +854,17 @@ class Editor {
     const swap = deg !== 180;
     const w = swap ? doc.height : doc.width;
     const h = swap ? doc.width : doc.height;
+    const ow = doc.width;
+    const oh = doc.height;
     this.replaceAllCanvases(`Rotate ${deg}°`, w, h, (src, ctx) => {
       ctx.translate(w / 2, h / 2);
       ctx.rotate((deg * Math.PI) / 180);
       ctx.drawImage(src, -src.width / 2, -src.height / 2);
+    }, undefined, (x, y) => {
+      const a = (deg * Math.PI) / 180;
+      const dx = x - ow / 2;
+      const dy = y - oh / 2;
+      return { x: w / 2 + dx * Math.cos(a) - dy * Math.sin(a), y: h / 2 + dx * Math.sin(a) + dy * Math.cos(a) };
     });
   }
 
@@ -787,7 +875,7 @@ class Editor {
       ctx.translate(horizontal ? doc.width : 0, horizontal ? 0 : doc.height);
       ctx.scale(horizontal ? -1 : 1, horizontal ? 1 : -1);
       ctx.drawImage(src, 0, 0);
-    });
+    }, undefined, (x, y) => (horizontal ? { x: doc.width - x, y } : { x, y: doc.height - y }));
   }
 
   flipLayer(horizontal: boolean) {

@@ -3,6 +3,7 @@ import { applyMask, drawMaskVisible, editingMask, maskOn } from './mask';
 import type { ArtDocument } from './document';
 import type { Selection } from './selection';
 import type { BlendMode, Layer } from './types';
+import { refreshRig } from '../pixel/rig';
 
 export interface LiveStroke {
   layerId: string;
@@ -78,7 +79,12 @@ export function composite(doc: ArtDocument, out: HTMLCanvasElement, live: LiveSt
     const cached = contents.get(layer.id);
     if (cached) return cached;
     const toMask = editingMask(layer);
-    let c = toMask ? layer.canvas : withLive(layer, layer.canvas, 'stroke-layer', layer.alphaLock);
+    let own = layer.canvas;
+    if (layer.rig) {
+      refreshRig(doc, layer);
+      if (layer.rig.mode === 'setup') own = layer.rig.source;
+    }
+    let c = toMask ? own : withLive(layer, own, 'stroke-layer', layer.alphaLock);
     if (layer.mask && maskOn(layer)) {
       const m = toMask ? withLive(layer, layer.mask, 'stroke-mask', false) : layer.mask;
       const key = `masked-${layer.id}`;

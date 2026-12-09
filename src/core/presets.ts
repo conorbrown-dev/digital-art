@@ -4,6 +4,8 @@ export interface SizePreset {
   h: number;
   group: string;
   note?: string;
+  /** Start with a transparent background (sprites). */
+  transparent?: boolean;
 }
 
 export const SIZE_PRESETS: SizePreset[] = [
@@ -28,6 +30,13 @@ export const SIZE_PRESETS: SizePreset[] = [
   { group: 'Print', name: 'A4 at 300dpi', w: 2480, h: 3508 },
   { group: 'Print', name: 'Letter at 300dpi', w: 2550, h: 3300 },
   { group: 'Print', name: 'Poster 18x24 at 150dpi', w: 2700, h: 3600 },
+  { group: 'Pixel art & sprites', name: 'Sprite 16', w: 16, h: 16, note: 'Tiny icons and items', transparent: true },
+  { group: 'Pixel art & sprites', name: 'Sprite 32', w: 32, h: 32, note: 'Characters and tiles', transparent: true },
+  { group: 'Pixel art & sprites', name: 'Sprite 48', w: 48, h: 48, transparent: true },
+  { group: 'Pixel art & sprites', name: 'Sprite 64', w: 64, h: 64, note: 'Detailed characters', transparent: true },
+  { group: 'Pixel art & sprites', name: 'Portrait 128', w: 128, h: 128, transparent: true },
+  { group: 'Pixel art & sprites', name: 'Game Boy screen', w: 160, h: 144 },
+  { group: 'Pixel art & sprites', name: 'Pixel scene 320×180', w: 320, h: 180, note: 'Scales cleanly to 1080p' },
   { group: 'Basic', name: 'HD', w: 1920, h: 1080 },
   { group: 'Basic', name: 'Square 2048', w: 2048, h: 2048 },
   { group: 'Basic', name: 'Small sketch', w: 1024, h: 768 },

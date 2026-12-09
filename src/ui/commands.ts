@@ -6,6 +6,8 @@ import { deserializeDoc, serializeDoc, type ProjectFile } from '../core/project'
 import { useApp, type ToolId } from '../core/store';
 import { FILTERS, filterById } from '../filters/registry';
 import { cropTool, TOOL_GROUPS, TOOLS, transformTool } from '../tools';
+import { activeRig, addFrame, addOutline, addTag, bakeRig, createRig, deleteFrame, gotoFrame, moveFrame, nextFrame, prevFrame, setRigMode } from '../pixel/anim';
+import { togglePlay } from '../pixel/playback';
 
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -179,6 +181,7 @@ export function buildMenus(): { label: string; items: MenuItem[] }[] {
         { label: 'Save project', key: 'Ctrl+S', run: saveProject, disabled: noDoc },
         { label: 'Export image…', key: 'Ctrl+Shift+E', run: dlg('export'), disabled: noDoc },
         { label: 'Quick export PNG', key: 'Ctrl+Alt+E', run: () => exportImage('image/png'), disabled: noDoc },
+        { label: 'Export animation (GIF, sprite sheet)…', key: 'Ctrl+Shift+Alt+S', run: dlg('export-anim'), disabled: noDoc },
         { label: 'Make token from image…', run: dlg('token') },
         sep,
         { label: 'Close', key: 'Ctrl+W', run: () => editor.doc && editor.closeDoc(editor.doc.id), disabled: noDoc },
@@ -262,6 +265,9 @@ export function buildMenus(): { label: string; items: MenuItem[] }[] {
           disabled: noDoc,
         },
         sep,
+        { label: 'Add pixel outline (primary colour)', run: () => addOutline(false), disabled: noDoc },
+        { label: 'Add pixel outline with corners', run: () => addOutline(true), disabled: noDoc },
+        sep,
         { label: 'Layer from selection outline (select pixels)', run: () => editor.doc && editor.selectLayerPixels(editor.doc.activeId), disabled: noDoc },
         sep,
         {
@@ -290,6 +296,56 @@ export function buildMenus(): { label: string; items: MenuItem[] }[] {
             { label: 'Delete mask', run: () => editor.deleteMask(), disabled: () => !hasMask() },
           ],
         },
+      ],
+    },
+    {
+      label: 'Animation',
+      items: [
+        { label: 'Play / stop', key: 'Enter', run: togglePlay, disabled: noDoc },
+        { label: 'Previous frame', key: ',', run: prevFrame, disabled: noDoc },
+        { label: 'Next frame', key: '.', run: nextFrame, disabled: noDoc },
+        { label: 'First frame', key: 'Home', run: () => gotoFrame(0), disabled: noDoc },
+        { label: 'Last frame', key: 'End', run: () => editor.doc && gotoFrame(editor.doc.frames.length - 1), disabled: noDoc },
+        sep,
+        { label: 'New frame (copy of this one)', key: 'Alt+N', run: () => addFrame(true), disabled: noDoc },
+        { label: 'New empty frame', key: 'Alt+B', run: () => addFrame(false), disabled: noDoc },
+        { label: 'Delete frame', run: deleteFrame, disabled: () => (editor.doc?.frames.length ?? 1) <= 1 },
+        { label: 'Move frame left', run: () => moveFrame(-1), disabled: noDoc },
+        { label: 'Move frame right', run: () => moveFrame(1), disabled: noDoc },
+        sep,
+        {
+          label: 'New tag for this frame…',
+          run: () => {
+            const d = editor.doc;
+            if (!d) return;
+            const name = prompt('Tag name (for example: walk, idle, attack)', `Tag ${d.tags.length + 1}`);
+            if (name !== null) addTag(name, d.frameIndex, d.frameIndex);
+          },
+          disabled: noDoc,
+        },
+        {
+          label: 'Onion skin',
+          key: 'Shift+O',
+          checked: () => useApp.getState().opts.onion.on,
+          run: () => {
+            const st = useApp.getState();
+            st.setOpt('onion', { on: !st.opts.onion.on });
+            editor.invalidate(false);
+          },
+          disabled: noDoc,
+        },
+        { label: 'Show timeline', checked: () => useApp.getState().showTimeline, run: () => useApp.setState({ showTimeline: !useApp.getState().showTimeline }) },
+        sep,
+        {
+          label: 'Bones',
+          sub: [
+            { label: 'Add bones to this layer', run: () => createRig() && setTool('bone'), disabled: () => noDoc() || !!activeRig() },
+            { label: 'Setup mode', checked: () => activeRig()?.rig.mode === 'setup', run: () => setRigMode('setup'), disabled: () => !activeRig() },
+            { label: 'Animate mode', checked: () => activeRig()?.rig.mode === 'animate', run: () => setRigMode('animate'), disabled: () => !activeRig() },
+            { label: 'Bake bones into frames', run: bakeRig, disabled: () => !activeRig() },
+          ],
+        },
+        { label: 'Export animation (GIF, sprite sheet)…', run: dlg('export-anim'), disabled: noDoc },
       ],
     },
     {
@@ -350,6 +406,15 @@ export function buildMenus(): { label: string; items: MenuItem[] }[] {
           },
           disabled: noDoc,
         },
+        {
+          label: 'Pixel grid (when zoomed in)',
+          checked: () => useApp.getState().showPixelGrid,
+          run: () => {
+            useApp.setState({ showPixelGrid: !useApp.getState().showPixelGrid });
+            editor.invalidate(false);
+          },
+        },
+        { label: 'Timeline', checked: () => useApp.getState().showTimeline, run: () => useApp.setState({ showTimeline: !useApp.getState().showTimeline }) },
         {
           label: 'Snap to grid',
           checked: () => !!editor.doc?.grid.snap,
@@ -439,6 +504,8 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
   const st = useApp.getState();
   if (st.dialog) return;
+  // Enter and Space on a focused button press that button; don't also run a shortcut.
+  if (t?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
 
   // Active tool gets first go (Enter / Escape / arrows / Backspace).
   const tool = TOOLS[st.tool];
@@ -463,10 +530,10 @@ export function handleGlobalKey(e: KeyboardEvent) {
 
   // Brush size
   if (e.key === '[' || e.key === ']') {
-    const key = (['brush', 'eraser'] as const).find((k) => k === st.tool) ?? (st.tool === 'smudge' ? 'smudge' : st.tool === 'clone' ? 'clone' : null);
+    const key = (['brush', 'eraser', 'pencil'] as const).find((k) => k === st.tool) ?? (st.tool === 'smudge' ? 'smudge' : st.tool === 'clone' ? 'clone' : null);
     if (key) {
       const cur = (st.opts[key] as { size: number }).size;
-      const next = e.key === ']' ? Math.min(1000, Math.round(cur * 1.15 + 1)) : Math.max(1, Math.round(cur / 1.15 - 1));
+      const next = key === 'pencil' ? Math.max(1, Math.min(64, cur + (e.key === ']' ? 1 : -1))) : e.key === ']' ? Math.min(1000, Math.round(cur * 1.15 + 1)) : Math.max(1, Math.round(cur / 1.15 - 1));
       st.setOpt(key, { size: next } as never);
       editor.invalidate(false);
     }

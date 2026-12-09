@@ -4,9 +4,81 @@ import { useApp, type ToolOptions } from '../core/store';
 import { BLEND_MODES } from '../core/types';
 import { cropTool, transformTool } from '../tools';
 import { SHAPES } from '../tools/shapes';
+import { activeRig, setRigMode } from '../pixel/anim';
 import { setTool } from './commands';
 import { Check, Select, Slider } from './controls';
 import { toolLabel } from './Toolbar';
+
+const PATTERNS = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'checker', label: 'Checker 50%' },
+  { value: 'quarter', label: 'Sparse 25%' },
+  { value: 'three-quarter', label: 'Dense 75%' },
+  { value: 'lines-h', label: 'Horizontal lines' },
+  { value: 'lines-v', label: 'Vertical lines' },
+];
+
+function PencilOptions() {
+  const o = useApp((s) => s.opts.pencil);
+  const sym = useApp((s) => s.opts.symmetry);
+  const setOpt = useApp((s) => s.setOpt);
+  const set = (v: Partial<ToolOptions['pencil']>) => setOpt('pencil', v);
+  return (
+    <>
+      <Slider compact label="Size" value={o.size} min={1} max={64} unit="px" onChange={(size) => set({ size })} />
+      <Slider compact label="Opacity" value={o.opacity} min={0.01} max={1} step={0.01} scale={100} unit="%" onChange={(opacity) => set({ opacity })} />
+      <Check label="Pixel perfect" value={o.pixelPerfect} onChange={(pixelPerfect) => set({ pixelPerfect })} title="Removes doubled corner pixels so 1px lines stay clean" />
+      <Check label="Round tip" value={o.round} onChange={(round) => set({ round })} />
+      <Select label="Pattern" value={o.pattern} options={PATTERNS} onChange={(pattern) => set({ pattern: pattern as ToolOptions['pencil']['pattern'] })} />
+      <Select
+        label="Ink"
+        value={o.ink}
+        options={[
+          { value: 'normal', label: 'Normal' },
+          { value: 'shade-light', label: 'Shade lighter' },
+          { value: 'shade-dark', label: 'Shade darker' },
+        ]}
+        onChange={(ink) => set({ ink: ink as ToolOptions['pencil']['ink'] })}
+      />
+      <Select
+        label="Symmetry"
+        value={sym.mode}
+        options={[
+          { value: 'none', label: 'Off' },
+          { value: 'vertical', label: 'Mirror left/right' },
+          { value: 'horizontal', label: 'Mirror top/bottom' },
+          { value: 'quad', label: 'Four-way' },
+          { value: 'radial', label: 'Radial' },
+        ]}
+        onChange={(mode) => setOpt('symmetry', { mode: mode as typeof sym.mode })}
+      />
+    </>
+  );
+}
+
+function BoneOptions() {
+  useApp((s) => s.version);
+  const a = activeRig();
+  if (!a) return <span className="hint">Drag on a layer to draw its first bone. Bones open on the right.</span>;
+  const { rig } = a;
+  return (
+    <>
+      <div className="seg">
+        <button className={rig.mode === 'setup' ? 'on' : ''} onClick={() => setRigMode('setup')}>
+          Setup
+        </button>
+        <button className={rig.mode === 'animate' ? 'on' : ''} onClick={() => setRigMode('animate')}>
+          Animate
+        </button>
+      </div>
+      <span className="hint">
+        {rig.mode === 'setup'
+          ? 'Drag to draw a bone. Select pixels, then Enter binds them to the selected bone.'
+          : 'Drag a bone to turn it on this frame. Drag its start or hold Shift to move it.'}
+      </span>
+    </>
+  );
+}
 
 function BrushOptions({ k }: { k: 'brush' | 'eraser' }) {
   const o = useApp((s) => s.opts[k]);
@@ -82,12 +154,10 @@ export function OptionsBar() {
       body = <BrushOptions k={tool} />;
       break;
     case 'pencil':
-      body = (
-        <>
-          <Slider compact label="Size" value={opts.pencil.size} min={1} max={64} unit="px" onChange={(size) => set('pencil')({ size })} />
-          <Slider compact label="Opacity" value={opts.pencil.opacity} min={0.01} max={1} step={0.01} scale={100} unit="%" onChange={(opacity) => set('pencil')({ opacity })} />
-        </>
-      );
+      body = <PencilOptions />;
+      break;
+    case 'bone':
+      body = <BoneOptions />;
       break;
     case 'smudge':
       body = (

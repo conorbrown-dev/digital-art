@@ -3,8 +3,30 @@ import { editor } from '../core/editor';
 import { traceGrid } from '../core/grid';
 import { useApp } from '../core/store';
 import { TOOLS } from '../tools';
+import { frameImage } from '../pixel/anim';
 import type { PointerInfo } from '../tools/types';
 import { setCursorPos } from './status';
+
+const tintCache = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
+/** A frame image recoloured for the onion skin (cached per image and colour). */
+function tintedFrame(img: HTMLCanvasElement, color: string) {
+  let m = tintCache.get(img);
+  if (!m) tintCache.set(img, (m = new Map()));
+  let c = m.get(color);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const x = c.getContext('2d')!;
+    x.drawImage(img, 0, 0);
+    x.globalCompositeOperation = 'source-atop';
+    x.globalAlpha = 0.55;
+    x.fillStyle = color;
+    x.fillRect(0, 0, c.width, c.height);
+    m.set(color, c);
+  }
+  return c;
+}
 
 let checker: CanvasPattern | null = null;
 function checkerPattern(ctx: CanvasRenderingContext2D) {
@@ -76,9 +98,47 @@ export function Viewport() {
       ctx.clip();
       ctx.fillStyle = checkerPattern(ctx);
       ctx.fillRect(v.panX, v.panY, w, h);
-      ctx.imageSmoothingEnabled = v.zoom < 2;
+      ctx.imageSmoothingEnabled = !doc.pixelArt && v.zoom < 2;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(editor.getComposite(doc), v.panX, v.panY, w, h);
+      // Onion skin: neighbouring frames, faded (and tinted red before, blue after).
+      const app = useApp.getState();
+      const onion = app.opts.onion;
+      if (onion.on && !app.playing && doc.frames.length > 1) {
+        const layerId = onion.layerOnly ? doc.activeId : undefined;
+        const draws: { i: number; d: number }[] = [];
+        for (let d = onion.before; d >= 1; d--) draws.push({ i: doc.frameIndex - d, d: -d });
+        for (let d = onion.after; d >= 1; d--) draws.push({ i: doc.frameIndex + d, d });
+        for (const { i, d } of draws) {
+          if (i < 0 || i >= doc.frames.length) continue;
+          const img = frameImage(doc, i, layerId, true);
+          ctx.globalAlpha = onion.opacity / Math.abs(d);
+          ctx.drawImage(onion.tint ? tintedFrame(img, d < 0 ? '#ff4d4d' : '#4d8bff') : img, v.panX, v.panY, w, h);
+        }
+        ctx.globalAlpha = 1;
+      }
+      // Pixel grid when zoomed far in.
+      if (app.showPixelGrid && v.zoom >= 8) {
+        const r = el.getBoundingClientRect();
+        const x0 = Math.max(0, Math.floor(-v.panX / v.zoom));
+        const y0 = Math.max(0, Math.floor(-v.panY / v.zoom));
+        const x1 = Math.min(doc.width, Math.ceil((r.width - v.panX) / v.zoom));
+        const y1 = Math.min(doc.height, Math.ceil((r.height - v.panY) / v.zoom));
+        ctx.beginPath();
+        for (let x = x0; x <= x1; x++) {
+          const sx = Math.round(v.panX + x * v.zoom) + 0.5;
+          ctx.moveTo(sx, v.panY + y0 * v.zoom);
+          ctx.lineTo(sx, v.panY + y1 * v.zoom);
+        }
+        for (let y = y0; y <= y1; y++) {
+          const sy = Math.round(v.panY + y * v.zoom) + 0.5;
+          ctx.moveTo(v.panX + x0 * v.zoom, sy);
+          ctx.lineTo(v.panX + x1 * v.zoom, sy);
+        }
+        ctx.strokeStyle = 'rgba(128,128,140,0.28)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
       // Grid overlay.
       const g = doc.grid;
       if (g.type !== 'none' && g.size * v.zoom >= 4) {

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_BRUSH, type BrushSettings, type SymmetryMode } from './brushes';
 import type { SelectMode } from './selection';
+import type { DitherPattern } from '../pixel/pixel';
 
 export type ToolId =
   | 'brush'
@@ -22,14 +23,24 @@ export type ToolId =
   | 'shape'
   | 'transform'
   | 'hand'
-  | 'zoom';
+  | 'zoom'
+  | 'bone';
 
 export type ShapeKind = 'rect' | 'rounded' | 'ellipse' | 'line' | 'arrow' | 'polygon' | 'star' | 'compass' | 'mountain';
 
 export interface ToolOptions {
   brush: BrushSettings;
   eraser: BrushSettings;
-  pencil: { size: number; opacity: number };
+  pencil: {
+    size: number;
+    opacity: number;
+    /** Drop L-shaped corner pixels so freehand lines stay one pixel thin. */
+    pixelPerfect: boolean;
+    round: boolean;
+    pattern: DitherPattern;
+    /** 'shade' moves each pixel one step lighter or darker along the palette instead of painting. */
+    ink: 'normal' | 'shade-light' | 'shade-dark';
+  };
   smudge: { size: number; strength: number; hardness: number; pressure: boolean };
   clone: { size: number; hardness: number; opacity: number; flow: number; aligned: boolean; sampleMerged: boolean };
   fill: { tolerance: number; contiguous: boolean; sampleMerged: boolean; grow: number; opacity: number };
@@ -47,6 +58,7 @@ export interface ToolOptions {
   };
   eyedropper: { sampleMerged: boolean };
   symmetry: { mode: SymmetryMode; count: number };
+  onion: { on: boolean; before: number; after: number; opacity: number; tint: boolean; layerOnly: boolean };
 }
 
 export interface DialogState {
@@ -68,6 +80,12 @@ interface AppState {
   recent: string[];
   toast: string | null;
   showRulers: boolean;
+  showTimeline: boolean;
+  showPixelGrid: boolean;
+  playing: boolean;
+  /** Play only this tag's frames (null plays everything). */
+  playTag: string | null;
+  loop: 'loop' | 'pingpong' | 'once';
   setTool: (t: ToolId) => void;
   setPrimary: (c: string) => void;
   setSecondary: (c: string) => void;
@@ -81,7 +99,7 @@ interface AppState {
   showToast: (msg: string) => void;
 }
 
-const DEFAULT_SWATCHES = [
+export const DEFAULT_SWATCHES = [
   '#000000', '#ffffff', '#7f7f7f', '#c3c3c3', '#880015', '#ed1c24', '#ff7f27', '#fff200',
   '#22b14c', '#00a2e8', '#3f48cc', '#a349a4', '#b97a57', '#ffaec9', '#ffc90e', '#efe4b0',
   '#b5e61d', '#99d9ea', '#7092be', '#c8bfe7',
@@ -92,7 +110,7 @@ const DEFAULT_SWATCHES = [
 const defaultOpts: ToolOptions = {
   brush: { ...DEFAULT_BRUSH },
   eraser: { ...DEFAULT_BRUSH, hardness: 0.6, smoothing: 0.2 },
-  pencil: { size: 1, opacity: 1 },
+  pencil: { size: 1, opacity: 1, pixelPerfect: true, round: true, pattern: 'solid', ink: 'normal' },
   smudge: { size: 40, strength: 0.6, hardness: 0.3, pressure: true },
   clone: { size: 40, hardness: 0.5, opacity: 1, flow: 1, aligned: true, sampleMerged: false },
   fill: { tolerance: 32, contiguous: true, sampleMerged: false, grow: 1, opacity: 1 },
@@ -102,6 +120,7 @@ const defaultOpts: ToolOptions = {
   shape: { kind: 'rect', fill: true, stroke: false, strokeWidth: 4, sides: 6, radius: 24, newLayer: false },
   eyedropper: { sampleMerged: true },
   symmetry: { mode: 'none', count: 6 },
+  onion: { on: false, before: 1, after: 1, opacity: 0.35, tint: true, layerOnly: false },
 };
 
 const STORAGE_KEY = 'digital-art:prefs:v1';
@@ -113,6 +132,7 @@ interface Persisted {
   swatches: string[];
   recent: string[];
   tool: ToolId;
+  showPixelGrid?: boolean;
 }
 
 function loadPrefs(): Partial<Persisted> {
@@ -148,6 +168,11 @@ export const useApp = create<AppState>((set, get) => ({
   recent: saved.recent ?? [],
   toast: null,
   showRulers: false,
+  showTimeline: false,
+  showPixelGrid: saved.showPixelGrid ?? true,
+  playing: false,
+  playTag: null,
+  loop: 'loop',
   setTool: (tool) => set({ tool }),
   setPrimary: (primary) => set({ primary }),
   setSecondary: (secondary) => set({ secondary }),
@@ -171,7 +196,7 @@ useApp.subscribe((s) => {
   if (typeof localStorage === 'undefined') return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const p: Persisted = { primary: s.primary, secondary: s.secondary, opts: s.opts, swatches: s.swatches, recent: s.recent, tool: s.tool };
+    const p: Persisted = { primary: s.primary, secondary: s.secondary, opts: s.opts, swatches: s.swatches, recent: s.recent, tool: s.tool, showPixelGrid: s.showPixelGrid };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
     } catch {

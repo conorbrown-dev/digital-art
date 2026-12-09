@@ -10,6 +10,7 @@ import { DEFAULT_TOKEN, renderToken, type TokenOptions, type TokenShape } from '
 import { buildMenus, download, exportImage, featherSelection, growSelection, pickFiles, type MenuItem } from '../commands';
 import { Check, ColorInput, Modal, NumberField, Select, Slider } from '../controls';
 import { FilterDialog } from './FilterDialog';
+import { buildSpriteSheet, exportFrames, exportGif, type SheetLayout } from '../../pixel/export';
 
 const MAX_SIDE = 12000;
 const clampSide = (v: number) => Math.max(1, Math.min(MAX_SIDE, Math.round(v)));
@@ -44,6 +45,7 @@ export function NewDocForm({ onDone }: { onDone?: () => void }) {
                   setW(p.w);
                   setH(p.h);
                   setName(p.name);
+                  if (p.transparent) setBg('transparent');
                 }}
                 title={p.note}
               >
@@ -230,6 +232,104 @@ function ExportDialog() {
       </p>
       {type !== 'image/png' && <Slider label="Quality" value={quality} min={0.4} max={1} step={0.01} scale={100} unit="%" onChange={setQuality} />}
       <p className="hint">Album art stores usually want 3000 × 3000 JPEG or PNG. Tabletop apps take PNG or WebP.</p>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- animation export
+
+function ExportAnimDialog() {
+  const close = useApp((s) => s.closeDialog);
+  const doc = editor.doc!;
+  const [format, setFormat] = useState<'gif' | 'sheet'>('gif');
+  const [scale, setScale] = useState(doc.width <= 64 ? 8 : doc.width <= 256 ? 4 : 1);
+  const [tagId, setTagId] = useState<string>('');
+  const [loop, setLoop] = useState<'forever' | 'once'>('forever');
+  const [layout, setLayout] = useState<SheetLayout>('row');
+  const [padding, setPadding] = useState(0);
+  const [withJson, setWithJson] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const frames = exportFrames(doc, tagId || null);
+  const big = doc.width * scale * doc.height * scale * frames.length > 80_000_000;
+  const base = (doc.name.replace(/[^\w\- ]+/g, '').trim() || 'animation') + (tagId ? ` ${doc.tags.find((t) => t.id === tagId)?.name ?? ''}` : '');
+  const run = async () => {
+    setBusy(true);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      if (format === 'gif') download(exportGif(doc, { scale, tagId: tagId || null, loop }), `${base}.gif`);
+      else {
+        const { sheet, json } = buildSpriteSheet(doc, { scale, tagId: tagId || null, layout, padding }, `${base}.png`);
+        download(await canvasToBlob(sheet, 'image/png'), `${base}.png`);
+        if (withJson) download(new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }), `${base}.json`);
+      }
+      close();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Export animation"
+      onClose={close}
+      footer={
+        <>
+          <span className="spacer" />
+          <button className="btn ghost" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || big} onClick={run}>
+            {busy ? 'Exporting…' : 'Export'}
+          </button>
+        </>
+      }
+    >
+      <Select
+        label="Format"
+        value={format}
+        options={[
+          { value: 'gif', label: 'Animated GIF' },
+          { value: 'sheet', label: 'Sprite sheet (PNG + JSON)' },
+        ]}
+        onChange={setFormat}
+      />
+      <Select
+        label="Frames"
+        value={tagId}
+        options={[{ value: '', label: `All frames (${doc.frames.length})` }, ...doc.tags.map((t) => ({ value: t.id, label: `${t.name} (${t.from + 1} to ${t.to + 1})` }))]}
+        onChange={setTagId}
+      />
+      <Slider label="Scale" value={scale} min={1} max={16} unit="×" onChange={(v) => setScale(Math.round(v))} />
+      {format === 'gif' ? (
+        <Select
+          label="Repeat"
+          value={loop}
+          options={[
+            { value: 'forever', label: 'Loop forever' },
+            { value: 'once', label: 'Play once' },
+          ]}
+          onChange={setLoop}
+        />
+      ) : (
+        <>
+          <Select
+            label="Layout"
+            value={layout}
+            options={[
+              { value: 'row', label: 'One row' },
+              { value: 'column', label: 'One column' },
+              { value: 'grid', label: 'Grid' },
+            ]}
+            onChange={setLayout}
+          />
+          <NumberField label="Padding" value={padding} min={0} max={64} suffix="px" onChange={(v) => setPadding(Math.max(0, Math.min(64, Math.round(v))))} />
+          <Check label="Also save JSON data (Aseprite format, works with Phaser, Godot, Unity importers)" value={withJson} onChange={setWithJson} />
+        </>
+      )}
+      <p className="hint">
+        {frames.length} frame{frames.length === 1 ? '' : 's'} at {doc.width * scale} × {doc.height * scale} px
+        {format === 'gif' ? '. GIF keeps up to 256 colours and on/off transparency.' : '.'}
+      </p>
+      {big && <p className="hint">That's too large to export at once. Lower the scale or pick fewer frames.</p>}
     </Modal>
   );
 }
@@ -610,6 +710,8 @@ export function DialogHost() {
       return <CanvasSizeDialog />;
     case 'export':
       return <ExportDialog />;
+    case 'export-anim':
+      return <ExportAnimDialog />;
     case 'grid':
       return <GridDialog />;
     case 'battlemap':

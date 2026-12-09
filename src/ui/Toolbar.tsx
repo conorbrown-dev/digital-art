@@ -19,6 +19,7 @@ import {
   ZoomIn,
   Blend,
   ArrowLeftRight,
+  Bone,
   type LucideIcon,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -47,6 +48,7 @@ export const TOOL_ICONS: Record<ToolId, LucideIcon> = {
   hand: Hand,
   zoom: ZoomIn,
   transform: Move,
+  bone: Bone,
 };
 
 export function Toolbar() {

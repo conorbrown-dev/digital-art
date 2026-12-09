@@ -13,6 +13,8 @@ import { ColorPanel } from './panels/ColorPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
 import { LayersPanel } from './panels/LayersPanel';
 import { TextPanel } from './panels/TextPanel';
+import { Timeline } from './panels/Timeline';
+import { BonesPanel } from './panels/BonesPanel';
 import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
 import { Viewport } from './Viewport';
@@ -79,6 +81,9 @@ function useAutosave() {
 
 export function App() {
   const activeDocId = useApp((s) => s.activeDocId);
+  const showTimeline = useApp((s) => s.showTimeline);
+  const animated = useApp((s) => s.version >= 0 && (editor.doc?.frames.length ?? 1) > 1);
+  const timeline = !!activeDocId && (showTimeline || animated);
   const [restore, setRestore] = useState<AutosaveEntry | null>(null);
   const [dragging, setDragging] = useState(false);
   useAutosave();
@@ -145,7 +150,7 @@ export function App() {
       <OptionsBar />
       <div className="workspace">
         <Toolbar />
-        <main className="center">
+        <main className={`center ${timeline ? 'with-timeline' : ''}`}>
           <DocTabs />
           {activeDocId ? (
             <Viewport />
@@ -158,10 +163,12 @@ export function App() {
               }}
             />
           )}
+          {timeline && <Timeline />}
         </main>
         <aside className="sidebar">
           <ColorPanel />
           {activeDocId && <TextPanel />}
+          {activeDocId && <BonesPanel />}
           {activeDocId && <LayersPanel />}
           {activeDocId && <HistoryPanel />}
         </aside>
