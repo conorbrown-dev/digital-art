@@ -59,3 +59,9 @@ Press **?** in the app for every keyboard shortcut. Photoshop-style keys work: B
 - `src/filters`: pixel maths for adjustments and filters, plus the registry that drives the filter dialog.
 - `src/dnd`: battle map terrain and token rendering.
 - `src/ui`: React interface (menus, panels, dialogs, viewport).
+
+## Hosting
+
+The app is live at https://art.orangecastle.net, served as static files by a Cloudflare Worker named `digital-art` (see `wrangler.jsonc`).
+
+Every push to `main` deploys automatically through Cloudflare Workers Builds: it runs `npm run build`, then `npx wrangler deploy`. Pushes that only change Markdown files are skipped. Build history is in the Cloudflare dashboard under Workers & Pages > digital-art > Deployments.
