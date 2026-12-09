@@ -12,11 +12,14 @@ export interface LayerProps {
   alphaLock: boolean;
   clip: boolean;
   text?: TextData;
+  maskEnabled?: boolean;
+  editMask?: boolean;
 }
 
 interface LayerSnapshot {
   layer: Layer;
   canvas: HTMLCanvasElement;
+  mask?: HTMLCanvasElement;
   props: LayerProps;
 }
 
@@ -54,6 +57,8 @@ export class ArtDocument {
   dirty = false;
   /** History index at last save. */
   savedIndex = 0;
+  /** When set, the viewport shows this layer's mask in greyscale instead of the image. */
+  maskViewId: string | null = null;
 
   constructor(name: string, width: number, height: number) {
     this.name = name;
@@ -93,6 +98,7 @@ export class ArtDocument {
       layers: this.layers.map((l) => ({
         layer: l,
         canvas: l.canvas,
+        mask: l.mask,
         props: {
           name: l.name,
           visible: l.visible,
@@ -102,6 +108,8 @@ export class ArtDocument {
           alphaLock: l.alphaLock,
           clip: l.clip,
           text: l.text ? { ...l.text } : undefined,
+          maskEnabled: l.maskEnabled,
+          editMask: l.editMask,
         },
       })),
     };
@@ -112,8 +120,9 @@ export class ArtDocument {
     this.height = s.height;
     this.activeId = s.activeId;
     this.selection = s.selection;
-    this.layers = s.layers.map(({ layer, canvas, props }) => {
+    this.layers = s.layers.map(({ layer, canvas, mask, props }) => {
       layer.canvas = canvas;
+      layer.mask = mask;
       Object.assign(layer, props, { text: props.text ? { ...props.text } : undefined });
       return layer;
     });

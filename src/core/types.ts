@@ -83,6 +83,15 @@ export interface Layer {
   clip: boolean;
   /** Present while the layer is still editable text. */
   text?: TextData;
+  /**
+   * Layer mask: an opaque greyscale canvas the size of the document. White shows the layer, black
+   * hides it, greys partly hide it. Transparent mask pixels count as black.
+   */
+  mask?: HTMLCanvasElement;
+  /** False while the mask is switched off (kept but ignored). Undefined means on. */
+  maskEnabled?: boolean;
+  /** True while painting and filters go to the mask instead of the layer's pixels. */
+  editMask?: boolean;
 }
 
 export type GridType = 'none' | 'square' | 'hex-flat' | 'hex-pointy';

@@ -115,3 +115,23 @@ export function uid(prefix = 'id'): string {
   idCounter += 1;
   return `${prefix}_${Date.now().toString(36)}_${idCounter.toString(36)}`;
 }
+
+/** Named, reusable document-sized canvases for compositing. `get` hands back a cleared canvas. */
+export class CanvasPool {
+  private items = new Map<string, HTMLCanvasElement>();
+  get(key: string, w: number, h: number) {
+    let c = this.items.get(key);
+    if (!c) {
+      c = createCanvas(w, h);
+      this.items.set(key, c);
+    } else if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    } else clearCanvas(c);
+    return c;
+  }
+  /** Drop canvases whose key starts with `prefix` and isn't in `keep`, to free memory. */
+  prune(prefix: string, keep: Set<string>) {
+    for (const k of [...this.items.keys()]) if (k.startsWith(prefix) && !keep.has(k)) this.items.delete(k);
+  }
+}

@@ -1,4 +1,4 @@
-import { canvasToBlob, ctx2d, loadImage } from './canvas';
+import { canvasToBlob, createCanvas, ctx2d, loadImage } from './canvas';
 import { ArtDocument } from './document';
 import { renderText } from './text';
 import type { BlendMode, GridSettings, TextData } from './types';
@@ -22,6 +22,9 @@ export interface ProjectFile {
     clip: boolean;
     text?: TextData;
     png: string;
+    /** Layer mask as a greyscale PNG data URL. */
+    mask?: string;
+    maskEnabled?: boolean;
   }[];
 }
 
@@ -38,6 +41,7 @@ export async function serializeDoc(doc: ArtDocument): Promise<ProjectFile> {
   const layers = [];
   for (const l of doc.layers) {
     const png = await blobToDataUrl(await canvasToBlob(l.canvas, 'image/png'));
+    const mask = l.mask ? await blobToDataUrl(await canvasToBlob(l.mask, 'image/png')) : undefined;
     layers.push({
       name: l.name,
       visible: l.visible,
@@ -48,6 +52,8 @@ export async function serializeDoc(doc: ArtDocument): Promise<ProjectFile> {
       clip: l.clip,
       text: l.text ? { ...l.text } : undefined,
       png,
+      mask,
+      maskEnabled: l.mask ? l.maskEnabled !== false : undefined,
     });
   }
   return {
@@ -78,6 +84,11 @@ export async function deserializeDoc(p: ProjectFile): Promise<ArtDocument> {
     });
     if (s.text) renderText(layer);
     else ctx2d(layer.canvas).drawImage(await loadImage(s.png), 0, 0);
+    if (s.mask) {
+      layer.mask = createCanvas(doc.width, doc.height);
+      ctx2d(layer.mask).drawImage(await loadImage(s.mask), 0, 0);
+      layer.maskEnabled = s.maskEnabled !== false;
+    }
     doc.layers.push(layer);
   }
   doc.activeId = doc.layers[Math.min(p.activeIndex, doc.layers.length - 1)]?.id ?? '';

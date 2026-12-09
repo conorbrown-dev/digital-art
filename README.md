@@ -23,6 +23,7 @@ Needs Node 18 or newer. The build is a static site, so `dist/` can be hosted on 
 
 **Layers**
 - Unlimited layers with 16 blend modes, opacity, lock, lock transparency, clipping to the layer below, drag to reorder, merge and flatten.
+- Layer masks: add one that shows all, hides all or follows the selection, then paint black to hide and white to bring back. Every brush, fill, gradient, move and filter works on the mask. Click the mask thumbnail to paint on it (Ctrl+\\ toggles), Alt-click or \\ to view it, Shift-click to switch it off, Ctrl-click to select from it, plus Invert, Apply and Delete.
 - Editable text layers with 25 fonts (fantasy, display and handwritten), outline, shadow or glow, letter spacing and arc text.
 - Undo history panel (click any step to jump back).
 
@@ -47,7 +48,7 @@ Needs Node 18 or newer. The build is a static site, so `dist/` can be hosted on 
 
 **Files**
 - Open images, drag and drop or paste from the clipboard (onto an open image to add it as a layer).
-- Save and reopen projects (`.dart.json` keeps layers, text and grid).
+- Save and reopen projects (`.dart.json` keeps layers, masks, text and grid).
 - Autosave of open images to the browser, with restore on the start screen.
 
 Press **?** in the app for every keyboard shortcut. Photoshop-style keys work: B brush, E eraser, V move, M marquee, Ctrl+T transform, [ and ] for brush size, X to swap colours, Space to pan.
@@ -62,6 +63,6 @@ Press **?** in the app for every keyboard shortcut. Photoshop-style keys work: B
 
 ## Hosting
 
-The app is live at https://art.orangecastle.net, served as static files by a Cloudflare Worker named `digital-art` (see `wrangler.jsonc`).
+The app is live at https://digital-art.orangecastle.net, served as static files by a Cloudflare Worker named `digital-art` (see `wrangler.jsonc`).
 
 Every push to `main` deploys automatically through Cloudflare Workers Builds: it runs `npm run build`, then `npx wrangler deploy`. Pushes that only change Markdown files are skipped. Build history is in the Cloudflare dashboard under Workers & Pages > digital-art > Deployments.

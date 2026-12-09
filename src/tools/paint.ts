@@ -406,7 +406,7 @@ export class CloneTool extends StrokeTool {
       return false;
     }
     if (!this.offset || !this.s.aligned) this.offset = { x: this.source.x - p.x, y: this.source.y - p.y };
-    this.snapshot = this.s.sampleMerged ? cloneCanvas(editor.getComposite(doc)) : cloneCanvas(doc.active!.canvas);
+    this.snapshot = this.s.sampleMerged ? cloneCanvas(editor.getComposite(doc)) : cloneCanvas(editor.targetLayer()!.canvas);
     const size = Math.ceil(this.s.size);
     this.stamp = createCanvas(size, size);
     return true;

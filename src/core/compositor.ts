@@ -1,4 +1,5 @@
-import { createCanvas, ctx2d } from './canvas';
+import { CanvasPool, cloneCanvas, createCanvas, ctx2d } from './canvas';
+import { applyMask, drawMaskVisible, editingMask, maskOn } from './mask';
 import type { ArtDocument } from './document';
 import type { Selection } from './selection';
 import type { BlendMode, Layer } from './types';
@@ -17,28 +18,7 @@ export interface LiveState {
   preview?: { layerId: string; canvas: HTMLCanvasElement } | null;
 }
 
-class Pool {
-  private items = new Map<string, HTMLCanvasElement>();
-  get(key: string, w: number, h: number) {
-    let c = this.items.get(key);
-    if (!c) {
-      c = createCanvas(w, h);
-      this.items.set(key, c);
-    } else if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-    } else {
-      const ctx = ctx2d(c);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.clearRect(0, 0, w, h);
-    }
-    return c;
-  }
-}
-
-const pool = new Pool();
+const pool = new CanvasPool();
 
 /** Mask a stroke buffer by the selection (if any). Returns the canvas to draw. */
 export function maskedStroke(stroke: HTMLCanvasElement, selection: Selection | null, poolKey = 'masked'): HTMLCanvasElement {
@@ -64,8 +44,11 @@ export function applyStroke(ctx: CanvasRenderingContext2D, stroke: LiveStroke, s
   ctx.restore();
 }
 
-/** Flatten the document (plus any live preview) into `out`, which must be document sized. */
-export function composite(doc: ArtDocument, out: HTMLCanvasElement, live: LiveState = {}, background?: string) {
+/**
+ * Flatten the document (plus any live preview) into `out`, which must be document sized. With
+ * `maskView`, a layer chosen for mask view is shown as its greyscale mask instead (viewport only).
+ */
+export function composite(doc: ArtDocument, out: HTMLCanvasElement, live: LiveState = {}, background?: string, maskView = false) {
   const ctx = ctx2d(out);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -76,20 +59,43 @@ export function composite(doc: ArtDocument, out: HTMLCanvasElement, live: LiveSt
     ctx.fillRect(0, 0, out.width, out.height);
   }
   const contents = new Map<string, HTMLCanvasElement>();
+  const keep = new Set<string>();
+
+  /** `base` with any live stroke or preview aimed at it for this layer. */
+  const withLive = (layer: Layer, base: HTMLCanvasElement, key: string, alphaLock: boolean): HTMLCanvasElement => {
+    if (live.preview && live.preview.layerId === layer.id) return live.preview.canvas;
+    if (live.stroke && live.stroke.layerId === layer.id) {
+      const c = pool.get(key, doc.width, doc.height);
+      const lctx = ctx2d(c);
+      lctx.drawImage(base, 0, 0);
+      applyStroke(lctx, live.stroke, doc.selection, alphaLock);
+      return c;
+    }
+    return base;
+  };
+
   const contentOf = (layer: Layer): HTMLCanvasElement => {
     const cached = contents.get(layer.id);
     if (cached) return cached;
-    let c = layer.canvas;
-    if (live.preview && live.preview.layerId === layer.id) c = live.preview.canvas;
-    else if (live.stroke && live.stroke.layerId === layer.id) {
-      c = pool.get('stroke-layer', doc.width, doc.height);
-      const lctx = ctx2d(c);
-      lctx.drawImage(layer.canvas, 0, 0);
-      applyStroke(lctx, live.stroke, doc.selection, layer.alphaLock);
+    const toMask = editingMask(layer);
+    let c = toMask ? layer.canvas : withLive(layer, layer.canvas, 'stroke-layer', layer.alphaLock);
+    if (layer.mask && maskOn(layer)) {
+      const m = toMask ? withLive(layer, layer.mask, 'stroke-mask', false) : layer.mask;
+      const key = `masked-${layer.id}`;
+      keep.add(key);
+      c = applyMask(c, m, pool.get(key, doc.width, doc.height));
     }
     contents.set(layer.id, c);
     return c;
   };
+
+  // Mask view: show just the chosen layer's mask in greyscale.
+  const viewed = maskView && doc.maskViewId ? doc.layers.find((l) => l.id === doc.maskViewId && l.mask) : undefined;
+  if (viewed) {
+    const m = editingMask(viewed) ? withLive(viewed, viewed.mask!, 'stroke-mask', false) : viewed.mask!;
+    drawMaskVisible(ctx, m, 0, 0, out.width, out.height);
+    return;
+  }
 
   for (let i = 0; i < doc.layers.length; i++) {
     const layer = doc.layers[i];
@@ -115,6 +121,13 @@ export function composite(doc: ArtDocument, out: HTMLCanvasElement, live: LiveSt
   }
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
+  pool.prune('masked-', keep);
+}
+
+/** A layer's pixels with its mask applied (a new canvas), or its own canvas when it has no mask on. */
+export function maskedLayerCanvas(layer: Layer): HTMLCanvasElement {
+  if (!layer.mask || !maskOn(layer)) return layer.canvas;
+  return applyMask(layer.canvas, layer.mask, cloneCanvas(layer.canvas));
 }
 
 /** A fresh canvas with the flattened image. */

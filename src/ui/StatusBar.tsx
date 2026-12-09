@@ -46,6 +46,12 @@ export function StatusBar() {
           {cell > 0 && ` (${(sel.w / cell).toFixed(1)} × ${(sel.h / cell).toFixed(1)} squares)`}
         </span>
       )}
+      {doc.maskViewId ? (
+        <span className="status-mask">Viewing mask (press \ to go back)</span>
+      ) : (
+        doc.active?.mask &&
+        doc.active.editMask && <span className="status-mask">Painting on mask: black hides, white shows</span>
+      )}
       <span className="spacer" />
       <span className="hint">{TOOL_META[tool]?.hint}</span>
     </footer>

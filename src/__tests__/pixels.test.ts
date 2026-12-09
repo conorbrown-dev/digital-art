@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv, shiftHue } from '../core/color';
 import { dilate, floodMask } from '../core/floodfill';
+import { lumToAlphaPixels } from '../core/mask';
 import { maskBounds, maskOutline } from '../core/outline';
 import type { PixelBuffer } from '../core/types';
 import * as A from '../filters/adjust';
@@ -124,5 +125,27 @@ describe('filters', () => {
       expect(() => f.apply(b, defaultParams(f, ctx), ctx), f.id).not.toThrow();
       expect(b.data.length).toBe(16 * 12 * 4);
     }
+  });
+});
+
+
+describe('layer masks', () => {
+  it('turns mask brightness into alpha: white shows, black hides, grey half', () => {
+    const d = new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 0]);
+    lumToAlphaPixels(d);
+    expect(d[3]).toBe(255);
+    expect(d[7]).toBe(0);
+    expect(d[11]).toBe(128);
+    // Transparent (erased) mask pixels hide the layer.
+    expect(d[15]).toBe(0);
+    // Output colour is always white so destination-in only uses the alpha.
+    expect([d[4], d[5], d[6]]).toEqual([255, 255, 255]);
+  });
+
+  it('uses perceived brightness, so pure green shows more than pure blue', () => {
+    const d = new Uint8ClampedArray([0, 255, 0, 255, 0, 0, 255, 255]);
+    lumToAlphaPixels(d);
+    expect(d[3]).toBeGreaterThan(150);
+    expect(d[7]).toBeLessThan(30);
   });
 });

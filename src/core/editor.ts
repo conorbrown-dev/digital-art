@@ -1,6 +1,7 @@
 import { blobToImage, clampRect, cloneCanvas, createCanvas, ctx2d, getPixels } from './canvas';
-import { composite, flatten, type LiveState } from './compositor';
+import { composite, flatten, maskedLayerCanvas, type LiveState } from './compositor';
 import { ArtDocument, type LayerProps } from './document';
+import { createMask, editingMask, maskAlpha, maskTarget, type NewMaskKind } from './mask';
 import { Selection } from './selection';
 import { useApp } from './store';
 import { renderText } from './text';
@@ -65,7 +66,7 @@ class Editor {
       this.compositeDirty = true;
     }
     if (this.compositeDirty) {
-      composite(doc, c, this.live);
+      composite(doc, c, this.live, undefined, true);
       this.compositeDirty = false;
     }
     return c;
@@ -187,6 +188,7 @@ class Editor {
 
   private afterHistory(doc: ArtDocument) {
     doc.layers.forEach((l) => l.text && renderText(l));
+    if (doc.maskViewId && !doc.layers.some((l) => l.id === doc.maskViewId && l.mask)) doc.maskViewId = null;
     doc.dirty = doc.history.index !== doc.savedIndex;
     this.changed();
   }
@@ -218,6 +220,8 @@ class Editor {
       toast('This layer is hidden. Show it to edit.');
       return null;
     }
+    // Editing the mask: hand tools a stand-in layer whose pixels are the mask.
+    if (editingMask(layer)) return maskTarget(layer);
     if (layer.text && !opts.allowText) {
       doc.structural('Rasterize text', () => {
         layer.text = undefined;
@@ -225,6 +229,138 @@ class Editor {
       toast('Text layer turned into pixels so you can paint on it.');
     }
     return layer;
+  }
+
+  /** The active layer, or its mask stand-in while the mask is being edited. No lock checks. */
+  targetLayer(): Layer | null {
+    const layer = this.doc?.active;
+    if (!layer) return null;
+    return editingMask(layer) ? maskTarget(layer) : layer;
+  }
+
+  // ---------------------------------------------------------------- layer masks
+
+  private activeWithMask(): Layer | null {
+    const layer = this.doc?.active;
+    if (!layer?.mask) {
+      useApp.getState().showToast('This layer has no mask. Add one from the Layer menu or the Layers panel.');
+      return null;
+    }
+    return layer;
+  }
+
+  /** Add a mask to the active layer: show all, hide all, or show only the selection. */
+  addMask(kind: NewMaskKind = 'reveal') {
+    const doc = this.doc;
+    const layer = doc?.active;
+    if (!doc || !layer) return;
+    if (layer.mask) {
+      useApp.getState().showToast('This layer already has a mask.');
+      return;
+    }
+    const sel = doc.selection;
+    const k: NewMaskKind = kind === 'selection' && !sel ? 'reveal' : kind;
+    const mask = createMask(doc.width, doc.height, k, sel);
+    doc.structural(k === 'selection' ? 'Mask from selection' : k === 'hide' ? 'Add mask (hide all)' : 'Add mask', () => {
+      layer.mask = mask;
+      layer.maskEnabled = true;
+      layer.editMask = true;
+      if (k === 'selection') doc.selection = null;
+    }, doc.width * doc.height * 4);
+    // Masks are painted in black and white, so start with those colours.
+    const st = useApp.getState();
+    st.setPrimary(k === 'hide' ? '#ffffff' : '#000000');
+    st.setSecondary(k === 'hide' ? '#000000' : '#ffffff');
+    st.showToast(k === 'hide' ? 'Mask added. Paint white to show parts of the layer.' : 'Mask added. Paint black to hide, white to bring back.');
+    this.changed();
+  }
+
+  deleteMask() {
+    const doc = this.doc;
+    const layer = this.activeWithMask();
+    if (!doc || !layer) return;
+    doc.structural('Delete mask', () => {
+      layer.mask = undefined;
+      layer.maskEnabled = undefined;
+      layer.editMask = false;
+      if (doc.maskViewId === layer.id) doc.maskViewId = null;
+    });
+    this.changed();
+  }
+
+  /** Bake the mask into the layer's pixels and remove it. */
+  applyMask() {
+    const doc = this.doc;
+    const layer = this.activeWithMask();
+    if (!doc || !layer) return;
+    if (layer.locked) return useApp.getState().showToast('This layer is locked. Unlock it in the Layers panel to edit.');
+    const baked = cloneCanvas(layer.canvas);
+    if (layer.maskEnabled !== false) {
+      const c = ctx2d(baked);
+      c.globalCompositeOperation = 'destination-in';
+      c.drawImage(maskAlpha(layer.mask!), 0, 0);
+    }
+    doc.structural('Apply mask', () => {
+      layer.canvas = baked;
+      layer.mask = undefined;
+      layer.maskEnabled = undefined;
+      layer.editMask = false;
+      layer.text = undefined;
+      if (doc.maskViewId === layer.id) doc.maskViewId = null;
+    }, doc.width * doc.height * 4);
+    this.changed();
+  }
+
+  toggleMaskEnabled(id?: string) {
+    const doc = this.doc;
+    const layer = id ? doc?.layers.find((l) => l.id === id) : this.activeWithMask();
+    if (!doc || !layer?.mask) return;
+    const on = layer.maskEnabled !== false;
+    this.setLayerProps(layer.id, { maskEnabled: !on }, on ? 'Disable mask' : 'Enable mask');
+  }
+
+  /** Choose whether painting goes to the layer's pixels or its mask. Not an undo step. */
+  setEditMask(id: string, mask: boolean) {
+    const doc = this.doc;
+    const layer = doc?.layers.find((l) => l.id === id);
+    if (!doc || !layer) return;
+    this.cancelLive();
+    doc.activeId = id;
+    layer.editMask = mask && !!layer.mask;
+    this.changed();
+  }
+
+  /** Show the mask in greyscale in the viewport (Alt-click a mask thumbnail). */
+  toggleMaskView(id?: string) {
+    const doc = this.doc;
+    const layer = id ? doc?.layers.find((l) => l.id === id) : this.activeWithMask();
+    if (!doc || !layer?.mask) return;
+    doc.maskViewId = doc.maskViewId === layer.id ? null : layer.id;
+    if (doc.maskViewId) {
+      doc.activeId = layer.id;
+      layer.editMask = true;
+    }
+    this.changed();
+  }
+
+  invertMask() {
+    const doc = this.doc;
+    const layer = this.activeWithMask();
+    if (!doc || !layer || layer.locked) return;
+    doc.editLayer('Invert mask', maskTarget(layer), (ctx) => {
+      ctx.globalCompositeOperation = 'difference';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, doc.width, doc.height);
+    });
+    this.changed();
+  }
+
+  /** Select what the mask shows (Ctrl-click a mask thumbnail). */
+  maskToSelection(id?: string) {
+    const doc = this.doc;
+    const layer = id ? doc?.layers.find((l) => l.id === id) : this.activeWithMask();
+    if (!doc || !layer?.mask) return;
+    this.setSelection('Select mask', Selection.fromMask(maskAlpha(layer.mask, null)));
   }
 
   addLayer(name?: string, aboveId?: string) {
@@ -256,7 +392,7 @@ class Editor {
     const doc = this.doc;
     const src = doc?.active;
     if (!doc || !src) return;
-    const copy: Layer = { ...src, id: doc.newLayer().id, name: `${src.name} copy`, canvas: cloneCanvas(src.canvas), text: src.text ? { ...src.text } : undefined };
+    const copy: Layer = { ...src, id: doc.newLayer().id, name: `${src.name} copy`, canvas: cloneCanvas(src.canvas), mask: src.mask ? cloneCanvas(src.mask) : undefined, text: src.text ? { ...src.text } : undefined };
     doc.structural('Duplicate layer', () => {
       doc.layers.splice(doc.layerIndex(src.id) + 1, 0, copy);
       doc.activeId = copy.id;
@@ -334,17 +470,18 @@ class Editor {
     const below = doc.layers[i - 1];
     const merged = createCanvas(doc.width, doc.height);
     const ctx = ctx2d(merged);
+    const belowPx = maskedLayerCanvas(below);
     if (below.visible) {
       ctx.globalAlpha = below.opacity;
-      ctx.drawImage(below.canvas, 0, 0);
+      ctx.drawImage(belowPx, 0, 0);
     }
     if (top.visible) {
-      let src = top.canvas;
+      let src = maskedLayerCanvas(top);
       if (top.clip) {
-        src = cloneCanvas(top.canvas);
+        src = cloneCanvas(src);
         const c = ctx2d(src);
         c.globalCompositeOperation = 'destination-in';
-        c.drawImage(below.canvas, 0, 0);
+        c.drawImage(belowPx, 0, 0);
       }
       ctx.globalAlpha = top.opacity;
       ctx.globalCompositeOperation = top.blend;
@@ -354,6 +491,9 @@ class Editor {
       below.canvas = merged;
       below.opacity = 1;
       below.text = undefined;
+      below.mask = undefined;
+      below.maskEnabled = undefined;
+      below.editMask = false;
       doc.layers.splice(i, 1);
       doc.activeId = below.id;
     }, doc.width * doc.height * 4);
@@ -463,7 +603,7 @@ class Editor {
   private selectedPixels(merged: boolean): { canvas: HTMLCanvasElement; x: number; y: number } | null {
     const doc = this.doc;
     if (!doc) return null;
-    const src = merged ? flatten(doc) : doc.active?.canvas;
+    const src = merged ? flatten(doc) : this.targetLayer()?.canvas;
     if (!src) return null;
     const sel = doc.selection;
     const b: Rect = sel ? sel.bounds : { x: 0, y: 0, w: doc.width, h: doc.height };
@@ -538,11 +678,23 @@ class Editor {
       draw(l.canvas, ctx, l);
       return c;
     });
+    // Masks get the same change. New areas (a bigger canvas) start white, so they show.
+    const nextMasks = doc.layers.map((l) => {
+      if (!l.mask) return undefined;
+      const c = createCanvas(w, h);
+      const ctx = ctx2d(c);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = 'high';
+      draw(l.mask, ctx, l);
+      return c;
+    });
     doc.structural(label, () => {
       doc.width = w;
       doc.height = h;
       doc.layers.forEach((l, i) => {
         l.canvas = next[i];
+        l.mask = nextMasks[i];
         if (l.text) {
           if (textShift) {
             textShift(l);
@@ -551,7 +703,7 @@ class Editor {
         }
       });
       doc.selection = null;
-    }, w * h * 4 * doc.layers.length);
+    }, w * h * 4 * (doc.layers.length + nextMasks.filter(Boolean).length));
     this.fitToScreen();
     this.changed();
   }

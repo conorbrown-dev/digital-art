@@ -157,6 +157,7 @@ export interface MenuItem {
 const sep: MenuItem = { label: '', sep: true };
 const noDoc = () => !editor.doc;
 const noSel = () => !editor.doc?.selection;
+const hasMask = () => !!editor.doc?.active?.mask;
 const dlg = (kind: string, payload?: unknown) => () => useApp.getState().openDialog(kind, payload);
 
 export function buildMenus(): { label: string; items: MenuItem[] }[] {
@@ -262,6 +263,33 @@ export function buildMenus(): { label: string; items: MenuItem[] }[] {
         },
         sep,
         { label: 'Layer from selection outline (select pixels)', run: () => editor.doc && editor.selectLayerPixels(editor.doc.activeId), disabled: noDoc },
+        sep,
+        {
+          label: 'Layer mask',
+          sub: [
+            { label: 'Add mask (show all)', run: () => editor.addMask('reveal'), disabled: () => noDoc() || hasMask() },
+            { label: 'Add mask (hide all)', run: () => editor.addMask('hide'), disabled: () => noDoc() || hasMask() },
+            { label: 'Add mask from selection', run: () => editor.addMask('selection'), disabled: () => noSel() || hasMask() },
+            sep,
+            {
+              label: 'Paint on mask',
+              key: 'Ctrl+\\',
+              checked: () => !!editor.doc?.active?.editMask,
+              run: () => {
+                const l = editor.doc?.active;
+                if (l?.mask) editor.setEditMask(l.id, !l.editMask);
+              },
+              disabled: () => !hasMask(),
+            },
+            { label: 'Show mask', key: '\\', checked: () => !!editor.doc?.maskViewId, run: () => editor.toggleMaskView(), disabled: () => !hasMask() },
+            { label: 'Disable mask', checked: () => editor.doc?.active?.maskEnabled === false, run: () => editor.toggleMaskEnabled(), disabled: () => !hasMask() },
+            { label: 'Invert mask', run: () => editor.invertMask(), disabled: () => !hasMask() },
+            { label: 'Select from mask', run: () => editor.maskToSelection(), disabled: () => !hasMask() },
+            sep,
+            { label: 'Apply mask', run: () => editor.applyMask(), disabled: () => !hasMask() },
+            { label: 'Delete mask', run: () => editor.deleteMask(), disabled: () => !hasMask() },
+          ],
+        },
       ],
     },
     {

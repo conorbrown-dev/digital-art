@@ -103,7 +103,7 @@ export class GradientTool implements Tool {
 
   private render(target: HTMLCanvasElement, base: HTMLCanvasElement) {
     const doc = editor.doc!;
-    const layer = doc.active!;
+    const layer = editor.targetLayer()!;
     const st = useApp.getState();
     const o = st.opts.gradient;
     let c1 = st.primary;
@@ -148,14 +148,15 @@ export class GradientTool implements Tool {
       y = this.a.y + Math.sin(ang) * d;
     }
     this.b = { x, y };
-    this.render(this.preview, doc.active!.canvas);
-    editor.live.preview = { layerId: doc.active!.id, canvas: this.preview };
+    const target = editor.targetLayer()!;
+    this.render(this.preview, target.canvas);
+    editor.live.preview = { layerId: target.id, canvas: this.preview };
     editor.invalidate();
   }
 
   up() {
     const doc = editor.doc;
-    const layer = doc?.active;
+    const layer = editor.targetLayer();
     if (doc && layer && this.a && this.b && Math.hypot(this.b.x - this.a.x, this.b.y - this.a.y) > 1) {
       const before = cloneCanvas(layer.canvas);
       this.render(layer.canvas, before);
