@@ -28,6 +28,16 @@ function tintedFrame(img: HTMLCanvasElement, color: string) {
   return c;
 }
 
+let onionBuf: HTMLCanvasElement | null = null;
+function onionCanvas(w: number, h: number) {
+  if (!onionBuf) onionBuf = document.createElement('canvas');
+  if (onionBuf.width !== w || onionBuf.height !== h) {
+    onionBuf.width = w;
+    onionBuf.height = h;
+  }
+  return onionBuf;
+}
+
 let checker: CanvasPattern | null = null;
 function checkerPattern(ctx: CanvasRenderingContext2D) {
   if (checker) return checker;
@@ -109,13 +119,21 @@ export function Viewport() {
         const draws: { i: number; d: number }[] = [];
         for (let d = onion.before; d >= 1; d--) draws.push({ i: doc.frameIndex - d, d: -d });
         for (let d = onion.after; d >= 1; d--) draws.push({ i: doc.frameIndex + d, d });
+        const ov = onionCanvas(doc.width, doc.height);
+        const ox = ov.getContext('2d')!;
+        ox.clearRect(0, 0, ov.width, ov.height);
         for (const { i, d } of draws) {
           if (i < 0 || i >= doc.frames.length) continue;
           const img = frameImage(doc, i, layerId, true);
-          ctx.globalAlpha = onion.opacity / Math.abs(d);
-          ctx.drawImage(onion.tint ? tintedFrame(img, d < 0 ? '#ff4d4d' : '#4d8bff') : img, v.panX, v.panY, w, h);
+          ox.globalAlpha = onion.opacity / Math.abs(d);
+          ox.drawImage(onion.tint ? tintedFrame(img, d < 0 ? '#ff4d4d' : '#4d8bff') : img, 0, 0);
         }
-        ctx.globalAlpha = 1;
+        // Keep the ghosts behind this frame's own drawing, so its real colours stay readable.
+        ox.globalAlpha = 1;
+        ox.globalCompositeOperation = 'destination-out';
+        ox.drawImage(frameImage(doc, doc.frameIndex, layerId, true), 0, 0);
+        ox.globalCompositeOperation = 'source-over';
+        ctx.drawImage(ov, v.panX, v.panY, w, h);
       }
       // Pixel grid when zoomed far in.
       if (app.showPixelGrid && v.zoom >= 8) {
