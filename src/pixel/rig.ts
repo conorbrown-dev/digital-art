@@ -203,6 +203,20 @@ function staticPart(rig: Rig, srcKey: string): HTMLCanvasElement {
   return c;
 }
 
+/** Snap partly transparent pixels to fully on or off (keeping their colour). */
+export function hardenAlpha(c: CanvasRenderingContext2D, w: number, h: number) {
+  const img = c.getImageData(0, 0, w, h);
+  const d = img.data;
+  let changed = false;
+  for (let i = 3; i < d.length; i += 4) {
+    const a = d[i];
+    if (a === 0 || a === 255) continue;
+    d[i] = a >= 128 ? 255 : 0;
+    changed = true;
+  }
+  if (changed) c.putImageData(img, 0, 0);
+}
+
 const isAxisAligned = (m: Mat) => Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[3] - 1) < 1e-6;
 
 /** Draw the rig posed for frame `i` into `out` (document sized). `srcKey` changes when the source art does. */
@@ -232,33 +246,39 @@ export function renderPose(rig: Rig, frameIds: string[], i: number, out: HTMLCan
       ctx.drawImage(gi.img, Math.round(gi.bx + m[4]), Math.round(gi.by + m[5]));
       continue;
     }
+    // Only the area the posed group covers is drawn.
+    const w = gi.img.width;
+    const h = gi.img.height;
+    const corners = [apply(m, gi.bx, gi.by), apply(m, gi.bx + w, gi.by), apply(m, gi.bx, gi.by + h), apply(m, gi.bx + w, gi.by + h)];
+    const ox = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.x))) - 1);
+    const oy = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.y))) - 1);
+    const ex = Math.min(W, Math.ceil(Math.max(...corners.map((c) => c.x))) + 1);
+    const ey = Math.min(H, Math.ceil(Math.max(...corners.map((c) => c.y))) + 1);
+    if (ex <= ox || ey <= oy) continue;
+    const bw = ex - ox;
+    const bh = ey - oy;
+    const small = pool.get('rig-1x', bw, bh);
+    const s = ctx2d(small);
+    s.imageSmoothingEnabled = false;
     if (gi.big) {
       // Rotate the 4x Scale2x copy at 4x size, then shrink with nearest neighbour (RotSprite-style).
-      // Only the area the posed group covers is drawn.
-      const w = gi.img.width;
-      const h = gi.img.height;
-      const corners = [apply(m, gi.bx, gi.by), apply(m, gi.bx + w, gi.by), apply(m, gi.bx, gi.by + h), apply(m, gi.bx + w, gi.by + h)];
-      const ox = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.x))) - 1);
-      const oy = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.y))) - 1);
-      const ex = Math.min(W, Math.ceil(Math.max(...corners.map((c) => c.x))) + 1);
-      const ey = Math.min(H, Math.ceil(Math.max(...corners.map((c) => c.y))) + 1);
-      if (ex <= ox || ey <= oy) continue;
-      const bw = ex - ox;
-      const bh = ey - oy;
       const tmp = pool.get('rig-4x', bw * 4, bh * 4);
       const t = ctx2d(tmp);
-      t.setTransform(1, 0, 0, 1, 0, 0);
-      t.clearRect(0, 0, bw * 4, bh * 4);
       t.imageSmoothingEnabled = false;
       t.setTransform(m[0], m[1], m[2], m[3], (m[4] - ox) * 4, (m[5] - oy) * 4);
       t.drawImage(gi.big, gi.bx * 4, gi.by * 4);
       t.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(tmp, 0, 0, bw * 4, bh * 4, ox, oy, bw, bh);
+      s.drawImage(tmp, 0, 0, bw * 4, bh * 4, 0, 0, bw, bh);
     } else {
-      ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      ctx.drawImage(gi.img, gi.bx, gi.by);
+      s.setTransform(m[0], m[1], m[2], m[3], m[4] - ox, m[5] - oy);
+      s.drawImage(gi.img, gi.bx, gi.by);
+      s.setTransform(1, 0, 0, 1, 0, 0);
     }
+    // Browsers soften the edges of a turned image even with smoothing off; with clean pixel
+    // rotation on, every pixel is either there or not.
+    if (rig.smooth) hardenAlpha(s, bw, bh);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(small, ox, oy);
   }
   ctx.restore();
 }
