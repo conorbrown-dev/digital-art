@@ -139,7 +139,9 @@ class Editor {
     const doc = this.doc;
     if (!doc) return;
     const { w, h } = this.viewportSize;
-    const zoom = Math.min(1, Math.min((w - 60) / doc.width, (h - 60) / doc.height));
+    const fit = Math.min((w - 60) / doc.width, (h - 60) / doc.height);
+    // Pixel art zooms in to the largest whole-number size that fits, so pixels stay square.
+    const zoom = doc.pixelArt ? Math.max(1, Math.min(64, Math.floor(fit))) : Math.min(1, fit);
     this.setZoom(zoom > 0 ? zoom : 0.1, undefined, true);
   }
 
