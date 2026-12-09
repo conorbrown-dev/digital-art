@@ -1,0 +1,61 @@
+# Digital Art
+
+A browser-based painting and image editor for illustrations, digital paintings, album art and tabletop (D&D) art. It runs entirely in the browser: nothing is uploaded anywhere.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # production build in dist/
+npm test           # unit tests for the pixel maths
+```
+
+Needs Node 18 or newer. The build is a static site, so `dist/` can be hosted on any static host.
+
+## What's in it
+
+**Painting**
+- Brush engine with pressure (pen tablets), smoothing, spacing, flow, hardness, scatter, size/angle/hue jitter and blend modes.
+- 11 tip shapes and 14 presets: hard and soft round, ink pen, airbrush, painterly bristle, watercolor wash, chalk, charcoal, splatter, plus map brushes for foliage, leaves, grass tufts, rocks and stars.
+- Symmetry painting: mirror, four-way and radial (mandala).
+- Pencil, eraser, smudge, clone stamp, paint bucket (tolerance, grow, sample all layers for line art), gradients (linear, radial, reflected) and eyedropper.
+
+**Layers**
+- Unlimited layers with 16 blend modes, opacity, lock, lock transparency, clipping to the layer below, drag to reorder, merge and flatten.
+- Editable text layers with 25 fonts (fantasy, display and handwritten), outline, shadow or glow, letter spacing and arc text.
+- Undo history panel (click any step to jump back).
+
+**Selections and transforms**
+- Rectangle, ellipse, lasso, polygon lasso and magic wand, with add, subtract and intersect modes.
+- Feather, grow, shrink, invert. Selections limit painting, fills and filters.
+- Move (Alt-drag duplicates), free transform (scale, rotate, flip), crop with aspect presets, image and canvas resize, rotate and flip.
+
+**Adjustments** (Image › Adjustments): brightness/contrast, levels, curves, hue/saturation (with colorize), color balance, temperature/tint, vibrance, gradient map and duotone presets, posterize, threshold, sepia, auto contrast, desaturate, invert.
+
+**Filters** (all with live preview): gaussian and motion blur, unsharp mask, noise, pixelate, oil paint, halftone, glow, vignette, chromatic aberration, emboss, line art (find edges), and render clouds/fog and parchment.
+
+**For D&D and tabletop**
+- New battle map: pick columns × rows and pixels per square (70, 100, 140, 200), terrain (grass, dirt, flagstone, dungeon tiles, planks, cave, sand, snow, water, parchment) and a square or hex grid. You get Terrain, Details, Walls & objects and Lighting layers.
+- Map grid overlay (square, hex pointy, hex flat) with offset, colour and snapping; bake it into a layer for export.
+- Token maker: circle, rounded square or hex token with a metallic ring, from any image or the current canvas.
+- Compass rose and mountain shapes, map brushes, a fantasy palette and gradient-map presets such as Old map, Moonlight and Infernal.
+
+**For album art and everything else**
+- Size presets for album covers (3000²), podcasts, vinyl, Spotify Canvas, YouTube, Instagram, print at 300 dpi, character portraits, cards and tokens.
+- Export PNG, JPEG or WebP at any scale.
+
+**Files**
+- Open images, drag and drop or paste from the clipboard (onto an open image to add it as a layer).
+- Save and reopen projects (`.dart.json` keeps layers, text and grid).
+- Autosave of open images to the browser, with restore on the start screen.
+
+Press **?** in the app for every keyboard shortcut. Photoshop-style keys work: B brush, E eraser, V move, M marquee, Ctrl+T transform, [ and ] for brush size, X to swap colours, Space to pan.
+
+## Code map
+
+- `src/core`: document model, layers, history, compositor, brush engine, selections, text, project files.
+- `src/tools`: one class per canvas tool.
+- `src/filters`: pixel maths for adjustments and filters, plus the registry that drives the filter dialog.
+- `src/dnd`: battle map terrain and token rendering.
+- `src/ui`: React interface (menus, panels, dialogs, viewport).
